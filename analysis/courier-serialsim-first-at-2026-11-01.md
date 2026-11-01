@@ -95,3 +95,27 @@ of machine.py and settings.nvram. Courier restarted successfully on B0;
 DECserver PID 3459 remained running throughout. No AT command or telephone
 call was issued during this deployment. Responsiveness after the change is
 not yet measured, and the SIP registration setting remains disabled.
+
+## Restore refused TCP listener under user supervision
+
+On a later user report of connection refusal, neither emulator process was
+running, the TAP had no carrier, and its previous PTYs no longer existed.
+The configuration store remained intact. The cause of the exits was not
+established; the low-detail trace contained no explanatory fatal message.
+
+Both were restored as transient systemd user units:
+
+```sh
+systemctl --user status decserver90tl-test courier-serialsim-test
+systemctl --user stop courier-serialsim-test decserver90tl-test
+```
+
+The DECserver unit uses the existing RAM runtime and validated-server store,
+ds90tap and serialsim A0. Courier retains its RAM runtime/test.ini and B0.
+Both units use SIGINT for shutdown, with stdout/stderr appended to each
+runtime's run/supervisor.log in RAM. They are supervised independently of the
+launching SSH session; this is not a persistent installation or boot setup.
+
+Both units reported active, and one TCP connection to 172.20.21.5:2002 was
+accepted and closed without sending serial data. No AT command or call was
+made during recovery. The SIP registration setting was not changed.
