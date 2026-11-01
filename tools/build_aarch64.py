@@ -257,7 +257,7 @@ def bundle(binary, sysroot, full_frontend=False):
         launcher.write_text('#!/bin/sh\nset -eu\nhere=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
                             f'exec "$here/lib/{interpreter}" --library-path "$here/lib" "$here/mame-ds90tl.bin" "$@"\n')
         launcher.chmod(0o755)
-        for relative in ('run.sh', 'network.sh', 'README.md', 'BUILD.md', 'AARCH64-BUILD.md', 'serialsim.md',
+        for relative in ('run.sh', 'network.sh', 'README.md', 'BUILD.md', 'AARCH64-BUILD.md', 'NANOVAX-RUN.md', 'serialsim.md',
                          'modem-lines.md', 'network.md', 'settings-storage.md',
                          'firmware/MNENG3.SYS', 'tools/run_mneng3.py', 'tools/run_output.py',
                          'tools/tap_network.py', 'tools/build_mame.py', 'tools/serial_control.py'):
