@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+version=0.0.0+git60c0f40
+if [ "$1" = configure ]; then
+    if [ -z "$(dkms status -m serialsim -v "$version")" ]; then
+        dkms add -m serialsim -v "$version"
+    fi
+    kernel=$(uname -r)
+    if [ -f "/lib/modules/$kernel/build/Makefile" ]; then
+        dkms install -m serialsim -v "$version" -k "$kernel" -j 1
+    else
+        echo "serialsim: install matching headers/build files for $kernel, then run: dkms autoinstall -k $kernel" >&2
+    fi
+    if [ -d /run/udev ]; then udevadm control --reload-rules; fi
+fi
+# Do not unload/reload a driver already used by other serialsim endpoints.

@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare DECserver TAP and serialsim devices
+PartOf=decserver90tl.service
+Wants=network-online.target
+After=network-online.target systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=decserver90tl-network
+RuntimeDirectoryMode=0700
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /usr/lib/decserver90tl/network.py start
+ExecStop=/usr/bin/python3 /usr/lib/decserver90tl/network.py stop

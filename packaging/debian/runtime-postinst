@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+    if ! getent passwd decserver90tl >/dev/null; then
+        adduser --system --group --home /var/lib/decserver90tl --no-create-home decserver90tl
+    fi
+    if ! getent group decserver90tl >/dev/null; then addgroup --system decserver90tl; fi
+    adduser decserver90tl dialout >/dev/null
+    if [ -f /usr/share/decserver90tl/configram.seed ]; then
+        chown root:decserver90tl /usr/share/decserver90tl/configram.seed
+        chmod 0640 /usr/share/decserver90tl/configram.seed
+    fi
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+fi
+# Configuration/state survive upgrades. Installation never enables/starts it.
