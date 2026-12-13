@@ -37,11 +37,13 @@ memory maps across images.
 
 ## Model implications
 
-The simulator supplies synthetic MAC 02:90:00:00:00:01 and provisionally
-clears the simulated board-clock level-6 request on a base-window read.
-This functional acknowledge follows the interrupt-path evidence; it does not
-establish the physical timer, latch or electrical decode. A shared decode
-could expose ROM data while also acknowledging a board interrupt source.
+The simulator supplies a station address from the optional `mac.bin` file
+and defaults to `02:90:00:00:00:01`. It provisionally clears the simulated
+board-clock level-6 request on a base-window read. This functional
+acknowledge follows the interrupt-path evidence. The physical timer, latch
+and electrical decode remain unresolved. A shared decode could expose ROM
+data while also acknowledging a board interrupt source.
+[Station address configuration](network.md#set-the-station-address)
 
 Keep this window separate from the configuration store accessed relative
 to 0x100c00. Missing factory configuration in that store remains a viable

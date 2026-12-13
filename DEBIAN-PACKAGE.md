@@ -97,6 +97,11 @@ Leave the existing decbr bridge in place. Preserve/import the desired
 configram before the first packaged start; after installation the target
 store is /var/lib/decserver90tl/ds90tl/configram. When copying it manually,
 keep the service stopped and set ownership to decserver90tl:decserver90tl.
+The packaged instance reads its optional six-byte MAC file at
+`/var/lib/decserver90tl/ds90tl/mac.bin`. Keep the file readable by
+`decserver90tl` and restart the service after replacing it. The default MAC
+and file format are documented with the local launcher.
+[Station address configuration](network.md#set-the-station-address)
 
 ```sh
 /usr/sbin/decserver90tl --check-config

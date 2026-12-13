@@ -3,7 +3,7 @@ import collections
 import struct
 
 
-def summarize_capture(path):
+def summarize_capture(path, station):
     frames = []
     with path.open('rb') as capture:
         header = capture.read(24)
@@ -19,7 +19,6 @@ def summarize_capture(path):
             if len(frame) != size:
                 raise ValueError('Truncated PCAP frame')
             frames.append(frame)
-    station = bytes.fromhex('029000000001')
     arp_replies = echo_replies = lat_multicasts = 0
     for frame in frames:
         if len(frame) < 14 or frame[6:12] != station:

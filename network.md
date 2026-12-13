@@ -69,14 +69,35 @@ Inspect captures without changing host interfaces:
 tcpdump -n -e -r run/interactive.pcap
 ```
 
-The synthetic station address remains `02:90:00:00:00:01`. The LANCE reads its
-actual programmed station address, descriptors, buffer pointers and modes from
-guest RAM; those are not hard-coded in the network transport.
-
 MAME host configuration is kept in a fresh temporary directory for each runner
 invocation so a saved MAME network menu setting cannot silently reconnect a
 previous TAP on an offline run. Guest NVRAM continues to use the explicitly
 selected persistent directory. Existing host `run/cfg` files are left alone.
+
+## Set the station address
+
+Each instance can supply `ds90tl/mac.bin` inside its persistent directory,
+next to `configram`. The file contains exactly six raw bytes in MAC address
+order. The emulator reads it once at process startup and accepts nonzero
+unicast addresses. With no file it uses `02:90:00:00:00:01`. An invalid file
+stops startup with an error.
+
+For the default `run.sh` instance, set `02:90:00:00:00:02` before starting:
+
+```sh
+mkdir -p run/my-decserver/ds90tl
+printf '\x02\x90\x00\x00\x00\x02' > run/my-decserver/ds90tl/mac.bin
+./run.sh --interactive
+```
+
+A positional directory passed to `run.sh` or `--nvram-directory` passed to
+`tools/run_mneng3.py` selects the corresponding `ds90tl/mac.bin`. The Python
+runner alone defaults to `run/nvram`. After replacing the file, restart the
+emulator process and use `SHOW SERVER` to read the address. Back up `mac.bin`
+alongside `configram` when moving an instance.
+
+MNENG3 reads the address from the identity window and programs the guest
+LANCE. The TAP already carries frames with the guest's programmed address.
 
 ## Implementation and verification
 

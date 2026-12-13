@@ -91,9 +91,9 @@ and most record types still have unknown semantics.
 ## Ethernet address
 
 MNENG3's reader at `0x079409e8` copies six bytes from CPU addresses
-`0x200000–0x200005`. The emulator maps that window to `identity_r` and
-returns the synthetic `02:90:00:00:00:01`. The configuration backing
-image ends at `0x10ffff`. The live identity-window read and `LIST SERVER`
+`0x200000–0x200005`. The emulator maps that window to `identity_r`.
+The captures used the default address `02:90:00:00:00:01`. The configuration
+backing image ends at `0x10ffff`. The live identity-window read and `LIST SERVER`
 agreed, and the six-byte address was absent from the controlled and 14
 historical images in both CPU and little-endian file order. The tested
 emulator's MAC is supplied by the separate identity window. The physical

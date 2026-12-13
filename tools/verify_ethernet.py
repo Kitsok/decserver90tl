@@ -143,7 +143,12 @@ def main():
             except OSError as error:
                 report['tcp_port_23'] = str(error)
             collect(.3)
-            report.update(summarize_capture(log.with_suffix('.pcap')))
+            identity = re.search(r'NETWORK attached tap=\S+ mac=((?:[0-9a-f]{2}:){5}[0-9a-f]{2})',
+                                 ''.join(output))
+            assert identity, 'Simulator did not report its TAP station address'
+            report['station_mac'] = identity[1]
+            station = bytes.fromhex(identity[1].replace(':', ''))
+            report.update(summarize_capture(log.with_suffix('.pcap'), station))
             assert report['station_mac_seen'] and report['station_arp_replies'] >= 1, report
             assert report['station_icmp_echo_replies'] >= 3, report
             assert report['tcp_port_23'] == 'connected', report

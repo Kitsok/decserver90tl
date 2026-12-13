@@ -8,6 +8,8 @@
 #include "decserver90tl_nvram.h"
 
 #include <algorithm>
+#include <array>
+#include <filesystem>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -164,15 +166,14 @@ protected:
 
 private:
 	void memory_map(address_map &map);
+	void load_mac();
 	u16 boot_r(offs_t offset) { return m_boot[offset]; }
 	u16 identity_r(offs_t offset)
 	{
 		// Provisional board-clock acknowledge, inferred from the ISR's TST.B.
 		if (offset == 0 && !machine().side_effects_disabled())
 			m_cpu->set_input_line(6, CLEAR_LINE);
-		// Synthetic locally administered Ethernet address 02:90:00:00:00:01.
-		static constexpr u16 words[] = { 0x0290, 0x0000, 0x0001 };
-		return words[offset];
+		return (u16(m_mac[offset * 2]) << 8) | m_mac[offset * 2 + 1];
 	}
 	u16 unexpected_r(offs_t offset, u16 mask = ~0);
 	void unexpected_w(offs_t offset, u16 data, u16 mask = ~0);
@@ -216,6 +217,7 @@ private:
 	required_device<ds90_nvram_device> m_nvram;
 	required_device_array<mc68681_device, 4> m_uart;
 	required_shared_ptr<u16> m_ram;
+	std::array<u8, 6> m_mac{0x02, 0x90, 0x00, 0x00, 0x00, 0x01};
 	u16 m_boot[0x1000]{};
 	u16 m_peripheral[0x300]{}; // FFFA00..FFFFFF, includes TPU parameter RAM
 	u32 m_events = 0;
@@ -584,8 +586,41 @@ void ds90tl_state::memory_map(address_map &map)
 	map(0xfffa00, 0xffffff).rw(FUNC(ds90tl_state::peripheral_r), FUNC(ds90tl_state::peripheral_w));
 }
 
+void ds90tl_state::load_mac()
+{
+	const auto path = std::filesystem::path(machine().options().nvram_directory()) / machine().basename() / "mac.bin";
+	const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+	if (fd < 0)
+	{
+		if (errno == ENOENT) return;
+		fatalerror("Cannot read MAC file %s: %s\n", path.c_str(), std::strerror(errno));
+	}
+
+	struct stat status{};
+	const bool regular = !::fstat(fd, &status) && S_ISREG(status.st_mode);
+	// Read one extra byte to reject trailing data, including a newline.
+	std::array<u8, 7> bytes;
+	size_t done = 0;
+	ssize_t count = 0;
+	while (regular && done < bytes.size())
+	{
+		count = ::read(fd, bytes.data() + done, bytes.size() - done);
+		if (count < 0 && errno == EINTR) continue;
+		if (count <= 0) break;
+		done += count;
+	}
+	::close(fd);
+	if (!regular || count < 0 || done != m_mac.size())
+		fatalerror("MAC file %s must be a readable regular file with exactly six raw bytes\n", path.c_str());
+	const auto end = bytes.begin() + m_mac.size();
+	if ((bytes[0] & 1) || std::all_of(bytes.begin(), end, [](u8 byte) { return byte == 0; }))
+		fatalerror("MAC file %s must contain a nonzero unicast Ethernet address\n", path.c_str());
+	std::copy(bytes.begin(), end, m_mac.begin());
+}
+
 void ds90tl_state::machine_start()
 {
+	load_mac();
 	m_serial_timer = timer_alloc(FUNC(ds90tl_state::serial_poll), this);
 	const char *serial = std::getenv("DS90_SERIAL_PTY");
 	const bool use_pty = serial && std::string_view(serial) == "1";
@@ -759,7 +794,9 @@ void ds90tl_state::machine_reset()
 		m_lance->set_interface(0); // the explicitly selected taptun provider
 		if (m_lance->get_interface() != 0)
 			fatalerror("Cannot attach LANCE to TAP %s; check TAP ownership and permissions\n", tap);
-		DS90_TRACE("DS90 NETWORK attached tap=%s mac=02:90:00:00:00:01\n", tap);
+		DS90_TRACE("DS90 NETWORK attached tap=%s mac=%02x:%02x:%02x:%02x:%02x:%02x\n", tap,
+			unsigned(m_mac[0]), unsigned(m_mac[1]), unsigned(m_mac[2]),
+			unsigned(m_mac[3]), unsigned(m_mac[4]), unsigned(m_mac[5]));
 	}
 	else if (m_lance->get_interface() >= 0)
 		m_lance->set_interface(-1);
