@@ -76,9 +76,10 @@ with a new build.
 The file is a raw memory backing image, not JSON, an INI file or firmware.
 The memory device retains the previous MAME format by serializing native shared
 CPU-memory bytes. Cross-host width/endianness portability is not established.
-Treat it as opaque;
-firmware records and checksums make direct text editing inappropriate. The
-original `firmware/MNENG3.SYS` is never rewritten by configuration commands.
+Use the [read-only MNENG3 NVRAM decoder](nvram-format.md) to inspect
+record locations, checksums and confirmed server and port fields. Configure
+settings through the firmware console. The original `firmware/MNENG3.SYS`
+is never rewritten by configuration commands.
 
 Host MAME menu configuration (historically `run/cfg`, now isolated in a temporary
 directory by the runner) is separate from guest settings. The `--tap` host
