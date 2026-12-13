@@ -77,6 +77,7 @@ at `0x1238 + (n - 1) * 0x8c`. Port 2 starts at `0x12c4`, port 7 at
 | `+0x00` | Input speed in the high nibble, output speed in the low nibble. Codes tested were `8` = 2400, `9` = 4800, `b` = 9600, `c` = 19200. |
 | `+0x01` | Bit `0x10` set for 8-bit characters, clear for 7-bit. Mask `0x0c` gives parity codes `0` none, `4` mark, `8` odd, `c` even. Space parity used code 0 with bit `0x10` set at `+0x82`. |
 | `+0x02` | Flow-control code. `00` disabled, `01` XON, `07` DSR. |
+| `+0x07` | Bit `0x08` enables `AUTOBAUD`. |
 | `+0x3a` | Access code. `00` local, `01` remote, `03` dynamic. A change to remote also cleared bit `0x80` at `+0x06`; its independent meaning was not established. |
 | `+0x3e` | High nibble stores the name length modulo 16. The length wraps to zero for a 16-character name. The low nibble stayed `4` in the tests. |
 | `+0x3f..+0x4e` | ASCII port name. Shortening a name updated its length without erasing the old suffix. |
@@ -175,6 +176,41 @@ first run's last checkpoint and post-restart image were identical
 After restart, `LIST PORT 8` still reported remote access, DSR, 19200 in
 both directions, even parity and 7-bit characters. `SHOW PORT 8` reported
 remote access, DSR and 19200 output, but 9600 input, no parity and 8-bit
-characters. This is an observed difference between the permanent database
-and the operational port after boot. The experiment did not determine
-which startup or autobaud path selected the operational values.
+characters. The startup path below accounts for this difference.
+
+## Port initialization with AUTOBAUD
+
+MNENG3 reads the validated permanent record into the operational port
+structure at `0x0787a548`, with the record starting at structure offset
+`+0x0e`. At `0x0787a606` it tests bit 3 at structure offset `+0x15`.
+This is the saved slot's `AUTOBAUD` bit at `+0x07`. During initialization
+of the tested idle ports with this bit set, the path at `0x0787a618` calls
+`0x078756b2`. That routine obtains the initial receive speed code `0xb`
+from the upper nibble of the first longword at `0x07941564` (9600 baud).
+The helper at `0x07875640` replaces only the input-speed nibble, clears
+parity, and selects eight-bit characters in the operational structure.
+The output-speed nibble and the NVRAM record keep their saved values.
+DNAS documents detection at login and directs operators to disable it for
+ports with `ACCESS REMOTE` or `ACCESS DYNAMIC`.
+[DNAS V2.4 Command Reference, PORT AUTOBAUD](https://www.glaver.org/DECserver/DNAS%20%28DECserver%20Network%20Access%20Software%29/V2.4/Documentation/DNAS-V2.4-Command-Reference-Guide%20CG-DNAS0-00.pdf#page=115)
+
+An offline restart on a private copy compared ports with matching serial
+settings in each access mode. Only the management console on port 1
+received input before the readbacks. All four ports retained their
+permanent settings in `LIST PORT`.
+
+| Port | Access | AUTOBAUD | LIST input/output, framing | SHOW input/output, framing |
+|---|---|---|---|---|
+| 5 | Local | Enabled | 4800/19200, 7E | 9600/19200, 8N |
+| 6 | Local | Disabled | 4800/19200, 7E | 4800/19200, 7E |
+| 7 | Remote | Enabled | 19200/19200, 7E | 9600/19200, 8N |
+| 8 | Remote | Disabled | 19200/19200, 7E | 19200/19200, 7E |
+
+On port 8, `DEFINE PORT 8 AUTOBAUD DISABLED` changed only the `08` byte
+at CPU-order file offset `0x1613` to `00` and its checksum at `0x1697`
+from `aa` to `a2`. The restart left the complete image byte-for-byte
+identical. In the running instance, `SET PORT 7 AUTOBAUD DISABLED`
+cleared the operational flag while keeping the current 9600 input and
+8N framing. The permanent values still had `AUTOBAUD` enabled.
+To reproduce the port 8 comparison on a private copy, apply the same
+`DEFINE`, restart normally and read `LIST PORT 8` and `SHOW PORT 8`.

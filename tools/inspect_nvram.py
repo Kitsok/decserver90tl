@@ -147,6 +147,7 @@ def port_settings(slot):
         'character_size': 8 if slot[1] & 0x10 else 7,
         'parity': 'space' if space_parity else PARITY[parity],
         'flow_control': FLOW_CONTROL.get(flow),
+        'autobaud': bool(slot[0x07] & 0x08),
         'access': ACCESS.get(access),
         'codes': {
             'input_speed': input_speed,
