@@ -1,0 +1,169 @@
+diff --git a/data_interface.c b/data_interface.c
+index ca716c9..23c1078 100644
+--- a/data_interface.c
++++ b/data_interface.c
+@@ -138,13 +138,8 @@ typedef struct {
+ static di_pty_t     ctrl_pty  = { .master_fd = -1, .slave_hold_fd = -1 };
+ static bool serialsim_active;
+ static bool serialsim_dtr;  /* DECserver's DTR, as received on the modem end */
+-static bool serialsim_dialup;  /* The carrier woke a DTE that had DTR low. */
+-
+-static bool serialsim_peer_ready(void)
+-{
+-    int bits;
+-    return ioctl(ctrl_pty.master_fd, TIOCMGET, &bits) == 0 && (bits & TIOCM_DSR);
+-}
++/* Call events are synchronous, while AT commands can reply on another thread. */
++static _Thread_local bool serialsim_quiet_event;
+ 
+ static int serialsim_set_carrier(bool carrier)
+ {
+@@ -427,9 +422,7 @@ static int at_tx_handler(void *user_data,
+         replay_capture(buf, len);
+         return 0;
+     }
+-    /* RING does not need to be sent to a dialup port while its DTR is low.
+-     * Still let the interpreter count rings and answer normally. */
+-    if (!serialsim_active || serialsim_peer_ready())
++    if (!serialsim_quiet_event)
+         ctrl_write(buf, len);
+     return 0;
+ }
+@@ -672,7 +665,7 @@ static bool measurement_hold(void)
+ }
+ 
+ /* A call that ended before CONNECT, for ATI6. */
+-static void link_record_failure(const char *cause, int originate)
++static bool link_record_failure(const char *cause, int originate)
+ {
+     pthread_mutex_lock(&test_mtx);
+     memset(&link_now, 0, sizeof(link_now));
+@@ -683,7 +676,9 @@ static void link_record_failure(const char *cause, int originate)
+     snprintf(link_now.carrier, sizeof(link_now.carrier), "-");
+     snprintf(link_now.ec, sizeof(link_now.ec), "NONE");
+     snprintf(link_now.cause, sizeof(link_now.cause), "%s", cause);
++    bool was_originating = link_now.originate;
+     pthread_mutex_unlock(&test_mtx);
++    return was_originating;
+ }
+ 
+ /* End a dial or answer that has not CONNECTed (5.6.1 abort, S7 timeout) and
+@@ -693,13 +688,14 @@ static void abort_pending_call(int code, const char *cause)
+     if (!call_pending)
+         return;
+     call_pending = 0;
+-    link_record_failure(cause, -1);
++    bool originate = link_record_failure(cause, -1);
+     local_hangup = 1;
+     if (hangup_cb)
+         hangup_cb(cb_user_data);
+     pthread_mutex_lock(&t31_mtx);
+     at_set_at_rx_mode(at, AT_MODE_ONHOOK_COMMAND);
+-    at_put_response_code(at, code);
++    if (!serialsim_active || originate || at->fclass_mode != 0 || fc2_active())
++        at_put_response_code(at, code);
+     pthread_mutex_unlock(&t31_mtx);
+ }
+ 
+@@ -1099,7 +1095,7 @@ void di_set_link_detail_cb(di_link_detail_cb_t cb)
+ /* At CONNECT, in the engine's context (so the detail callback may read the
+  * engine's state).  The detail text is taken before test_mtx: the callback is
+  * the engine's, and nothing of the engine's is called under this leaf. */
+-static void link_latch(int rate, const v250_connect_report_t *rep, bool fax)
++static bool link_latch(int rate, const v250_connect_report_t *rep, bool fax)
+ {
+     char detail[sizeof(link_now.detail)];
+     bool originate = false;
+@@ -1132,7 +1128,9 @@ static void link_latch(int rate, const v250_connect_report_t *rep, bool fax)
+     snprintf(link_now.state, sizeof(link_now.state), "data");
+     link_now.updated_ms = link_now.start_ms;
+     snprintf(link_now.detail, sizeof(link_now.detail), "%s", detail);
++    originate = link_now.originate;
+     pthread_mutex_unlock(&test_mtx);
++    return originate;
+ }
+ 
+ /* at_put_response() frames the text with its own line ends. */
+@@ -2158,7 +2156,6 @@ void di_close(void)
+     if (t31) { t31_free(t31); t31 = NULL; at = NULL; }
+     serialsim_set_carrier(false);
+     serialsim_active = false;
+-    serialsim_dialup = false;
+     di_pty_close(&data_pty);
+     di_pty_close(&ctrl_pty);
+     split_mode = 0;
+@@ -2201,14 +2198,13 @@ void di_on_connected(int rate)
+          * engine is hanging up, and its disconnect brings NO CARRIER. */
+         return;
+     }
+-    link_latch(rate, &rep, fax);
++    bool originate = link_latch(rate, &rep, fax);
+ 
+     diagnostic_reset(false);
+     pthread_mutex_lock(&test_mtx);
+     test_rate=rate>0?rate:9600;
+     pthread_mutex_unlock(&test_mtx);
+     connected = 1;
+-    serialsim_dialup = serialsim_active && !serialsim_peer_ready();
+     serialsim_set_carrier(true);
+     esc_count = 0;
+     last_data_byte_ms = now_ms();
+@@ -2242,7 +2238,7 @@ void di_on_connected(int rate)
+ 
+     /* A dialup terminal server opens its login on DSR. Keep CONNECT and
+      * the preceding reports out of that terminal's input. */
+-    if (serialsim_dialup)
++    if (serialsim_active && !originate)
+         return;
+ 
+     /* 6.4.3, 6.5.5, 6.6.3: the modulation, error control and compression
+@@ -2288,11 +2284,13 @@ void di_on_disconnected(void)
+ void di_on_disconnected_cause(const char *cause, int originate)
+ {
+     int local = local_hangup;
+-    bool dialup = serialsim_dialup;
++    bool dialup;
+ 
+-    serialsim_dialup = false;
+     call_pending = 0;
+     pthread_mutex_lock(&test_mtx);
++    dialup = serialsim_active
++        && !(link_now.active ? link_now.originate
++                             : (originate >= 0 ? originate != 0 : link_next_originate));
+     if (local && !link_now.active) {
+         /* ATH or an abort before CONNECT already recorded why. */
+         pthread_mutex_unlock(&test_mtx);
+@@ -2336,7 +2334,9 @@ recorded:
+         pthread_mutex_unlock(&t31_mtx);
+         return;
+     }
++    serialsim_quiet_event = dialup;
+     at_call_event(at, AT_CALL_EVENT_HANGUP);
++    serialsim_quiet_event = false;
+     if (!local && !dialup)
+         at_put_response_code(at, AT_RESPONSE_CODE_NO_CARRIER);
+ }
+@@ -2387,7 +2387,8 @@ void di_receive_caller_id(const char *number, const char *name,
+     if (tod && *tod) at_set_call_info(at,"TIME",tod);
+     if (number && *number) at_set_call_info(at,"NMBR",number);
+     if (name && *name) at_set_call_info(at,"NAME",name);
+-    if (at->display_call_info && rings > 0) at_display_call_info(at);
++    if (at->display_call_info && rings > 0 && !serialsim_active)
++        at_display_call_info(at);
+     pthread_mutex_unlock(&t31_mtx);
+ }
+ 
+@@ -2421,8 +2422,12 @@ void di_on_ring(void)
+         pthread_mutex_lock(&t31_mtx);
+         t31_call_event(t31, AT_CALL_EVENT_ALERTING);
+         pthread_mutex_unlock(&t31_mtx);
+-    } else
++    } else {
++        /* DSR opens the DECserver login. Ring text can wake it prematurely. */
++        serialsim_quiet_event = serialsim_active && !fc2_active();
+         at_call_event(at, AT_CALL_EVENT_ALERTING);
++        serialsim_quiet_event = false;
++    }
+ }
+ 
+ int di_read_data(uint8_t *buf, int max_len)

@@ -1,0 +1,337 @@
+diff --git a/data_interface.c b/data_interface.c
+index f24d2ae..ca716c9 100644
+--- a/data_interface.c
++++ b/data_interface.c
+@@ -48,6 +48,7 @@
+ #include <util.h>   /* openpty() on macOS */
+ #elif defined(__linux__)
+ #include <pty.h>    /* openpty() on Linux */
++#include <sys/file.h>
+ #endif
+ #include <termios.h>
+ 
+@@ -135,6 +136,30 @@ typedef struct {
+ } di_pty_t;
+ 
+ static di_pty_t     ctrl_pty  = { .master_fd = -1, .slave_hold_fd = -1 };
++static bool serialsim_active;
++static bool serialsim_dtr;  /* DECserver's DTR, as received on the modem end */
++static bool serialsim_dialup;  /* The carrier woke a DTE that had DTR low. */
++
++static bool serialsim_peer_ready(void)
++{
++    int bits;
++    return ioctl(ctrl_pty.master_fd, TIOCMGET, &bits) == 0 && (bits & TIOCM_DSR);
++}
++
++static int serialsim_set_carrier(bool carrier)
++{
++    if (!serialsim_active)
++        return 0;
++
++    /* serialsim maps our DTR output to the DECserver's DSR input. */
++    int bit = TIOCM_DTR;
++    if (ioctl(ctrl_pty.master_fd, carrier ? TIOCMBIS : TIOCMBIC, &bit) < 0) {
++        perror("[DI] serialsim set carrier");
++        return -1;
++    }
++    fprintf(stderr, "[DI] serialsim carrier %s\n", carrier ? "on" : "off");
++    return 0;
++}
+ static di_pty_t     data_pty  = { .master_fd = -1, .slave_hold_fd = -1 };
+ 
+ /* Defined with the other PTY helpers below; used by the reader thread. */
+@@ -402,7 +427,10 @@ static int at_tx_handler(void *user_data,
+         replay_capture(buf, len);
+         return 0;
+     }
+-    ctrl_write(buf, len);
++    /* RING does not need to be sent to a dialup port while its DTR is low.
++     * Still let the interpreter count rings and answer normally. */
++    if (!serialsim_active || serialsim_peer_ready())
++        ctrl_write(buf, len);
+     return 0;
+ }
+ 
+@@ -1181,7 +1209,8 @@ static int dte_port_rate(void)
+ #endif
+     };
+     struct termios tio;
+-    int fd = split_mode ? data_pty.slave_hold_fd : ctrl_pty.slave_hold_fd;
++    int fd = serialsim_active ? ctrl_pty.master_fd
++           : split_mode ? data_pty.slave_hold_fd : ctrl_pty.slave_hold_fd;
+     speed_t sp;
+ 
+     if (fd < 0 || tcgetattr(fd, &tio) != 0)
+@@ -1711,6 +1740,30 @@ static void handle_command_bytes(const uint8_t *buf, int n)
+  * timers (S7, escape guard, diagnostics, class 2.0) and handle what arrived.
+  * The thread below loops on it; a build without threads (the browser test
+  * suite, DI_EXTERNAL_READER) calls di_reader_step() between frames instead. */
++static void serialsim_poll_dtr(void)
++{
++    if (!serialsim_active)
++        return;
++
++    int bits;
++    if (ioctl(ctrl_pty.master_fd, TIOCMGET, &bits) < 0)
++        return;
++
++    bool dtr = (bits & TIOCM_DSR) != 0;
++    bool dropped = serialsim_dtr && !dtr;
++    serialsim_dtr = dtr;
++    if (!dropped || at->dtr_behaviour != 2)
++        return;
++
++    if (call_pending) {
++        fprintf(stderr, "[DI] serialsim DTR dropped during call setup\n");
++        abort_pending_call(AT_RESPONSE_CODE_NO_CARRIER, "Local (DTR)");
++    } else if (connected && hangup_cb) {
++        fprintf(stderr, "[DI] serialsim DTR dropped during call\n");
++        hangup_cb(cb_user_data);
++    }
++}
++
+ static void pty_reader_step(long timeout_us)
+ {
+     uint8_t buf[256];
+@@ -1738,6 +1791,7 @@ static void pty_reader_step(long timeout_us)
+ 
+         int r = select(maxfd + 1, &fds, NULL, NULL, &tv);
+ 
++        serialsim_poll_dtr();
+         diagnostic_poll();
+ 
+         /* Class 2.0 reports raised by the media thread are emitted here, and
+@@ -1914,7 +1968,7 @@ static void di_pty_rehold(di_pty_t *p)
+ {
+     int fd;
+ 
+-    if (!di_pty_release_slave() || p->slave_hold_fd >= 0 || !p->slave_name[0])
++    if (serialsim_active || !di_pty_release_slave() || p->slave_hold_fd >= 0 || !p->slave_name[0])
+         return;
+     fd = open(p->slave_name, O_RDWR | O_NOCTTY);
+     if (fd < 0)
+@@ -2027,6 +2081,69 @@ int di_open_split(const char *control_link_path, const char *data_link_path)
+     return 0;
+ }
+ 
++int di_open_serialsim(const char *device, bool xonxoff)
++{
++#if defined(__linux__)
++    /* From the serialsim UAPI. Verify null-modem mode before changing lines. */
++    const unsigned long get_null_modem = _IOR('T', 0xe8, int);
++    int fd = open(device, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
++    int null_modem;
++    int bits;
++    struct termios tio;
++
++    if (fd < 0) {
++        perror(device);
++        return -1;
++    }
++    if (flock(fd, LOCK_EX | LOCK_NB) < 0 ||
++        ioctl(fd, get_null_modem, &null_modem) < 0 ||
++        tcgetattr(fd, &tio) < 0 || ioctl(fd, TIOCMGET, &bits) < 0) {
++        perror(device);
++        close(fd);
++        return -1;
++    }
++    if (!null_modem) {
++        fprintf(stderr, "%s: serialsim null-modem mode is required\n", device);
++        close(fd);
++        return -1;
++    }
++
++    cfmakeraw(&tio);
++    tio.c_cflag &= ~CRTSCTS;
++    tio.c_cflag |= CLOCAL | CREAD | HUPCL;
++    tio.c_iflag &= ~(IXON | IXOFF | IXANY);
++    if (xonxoff) {
++        tio.c_iflag |= IXON | IXOFF;
++        tio.c_cc[VSTART] = 0x11;
++        tio.c_cc[VSTOP] = 0x13;
++    }
++    if (cfsetispeed(&tio, B115200) < 0 || cfsetospeed(&tio, B115200) < 0 ||
++        tcsetattr(fd, TCSANOW, &tio) < 0) {
++        perror(device);
++        close(fd);
++        return -1;
++    }
++
++    link_reset();
++    split_mode = 0;
++    ctrl_pty.master_fd = fd;
++    snprintf(ctrl_pty.slave_name, sizeof(ctrl_pty.slave_name), "%s", device);
++    serialsim_dtr = (bits & TIOCM_DSR) != 0;
++    serialsim_active = true;
++    if (serialsim_set_carrier(false) < 0 || di_start() < 0) {
++        serialsim_active = false;
++        di_pty_close(&ctrl_pty);
++        return -1;
++    }
++    return 0;
++#else
++    (void) device;
++    (void) xonxoff;
++    fprintf(stderr, "serialsim requires Linux\n");
++    return -1;
++#endif
++}
++
+ void di_close(void)
+ {
+     running = 0;
+@@ -2039,6 +2156,9 @@ void di_close(void)
+     pthread_mutex_destroy(&local_loop_ring.mtx);
+     fc2_release();
+     if (t31) { t31_free(t31); t31 = NULL; at = NULL; }
++    serialsim_set_carrier(false);
++    serialsim_active = false;
++    serialsim_dialup = false;
+     di_pty_close(&data_pty);
+     di_pty_close(&ctrl_pty);
+     split_mode = 0;
+@@ -2088,6 +2208,8 @@ void di_on_connected(int rate)
+     test_rate=rate>0?rate:9600;
+     pthread_mutex_unlock(&test_mtx);
+     connected = 1;
++    serialsim_dialup = serialsim_active && !serialsim_peer_ready();
++    serialsim_set_carrier(true);
+     esc_count = 0;
+     last_data_byte_ms = now_ms();
+ 
+@@ -2118,6 +2240,11 @@ void di_on_connected(int rate)
+         at_set_at_rx_mode(at, AT_MODE_CONNECTED);
+     }
+ 
++    /* A dialup terminal server opens its login on DSR. Keep CONNECT and
++     * the preceding reports out of that terminal's input. */
++    if (serialsim_dialup)
++        return;
++
+     /* 6.4.3, 6.5.5, 6.6.3: the modulation, error control and compression
+      * reports go out at the point the DCE has settled them, in that order, and
+      * before CONNECT.  They are result codes, so ATQ1 silences them. */
+@@ -2161,7 +2288,9 @@ void di_on_disconnected(void)
+ void di_on_disconnected_cause(const char *cause, int originate)
+ {
+     int local = local_hangup;
++    bool dialup = serialsim_dialup;
+ 
++    serialsim_dialup = false;
+     call_pending = 0;
+     pthread_mutex_lock(&test_mtx);
+     if (local && !link_now.active) {
+@@ -2187,6 +2316,7 @@ void di_on_disconnected_cause(const char *cause, int originate)
+ recorded:
+     local_hangup = 0;
+     connected = 0;
++    serialsim_set_carrier(false);
+     /* DTE octets the call never sent must not open the next one. */
+     ring_clear(&upstream_ring);
+     diagnostic_reset(false);
+@@ -2207,7 +2337,7 @@ recorded:
+         return;
+     }
+     at_call_event(at, AT_CALL_EVENT_HANGUP);
+-    if (!local)
++    if (!local && !dialup)
+         at_put_response_code(at, AT_RESPONSE_CODE_NO_CARRIER);
+ }
+ 
+diff --git a/data_interface.h b/data_interface.h
+index 5f07058..117a45d 100644
+--- a/data_interface.h
++++ b/data_interface.h
+@@ -38,6 +38,9 @@ typedef void (*di_hangup_cb_t)(void *user_data);
+  */
+ int di_open(const char *symlink_path);
+ 
++/* Open a combined DTE over a Linux serialsim null-modem endpoint. */
++int di_open_serialsim(const char *device, bool xonxoff);
++
+ /*
+  * Mode B: open a control PTY (AT commands, result codes) and a data PTY
+  * (connection payload only). Returns 0 on success, -1 on error.
+diff --git a/sip_modem.c b/sip_modem.c
+index 8b6d22b..72bff19 100644
+--- a/sip_modem.c
++++ b/sip_modem.c
+@@ -1866,7 +1866,8 @@ static void print_usage(FILE *f, const char *argv0)
+ {
+     fprintf(f,
+         "Usage: %s [--sip-server host] [--username u] [--password p] [--no-register]\n"
+-        "          [--pty-link path | --control-link path --data-link path]\n"
++        "          [--pty-link path | --control-link path --data-link path | --serialsim device]\n"
++        "          [--serialsim-xonxoff] (software flow control for serialsim)\n"
+         "          [--gui | --gui-web | --gui-loopback] (native macOS / browser signal monitor)\n"
+         "          [--local-port port] [--rtp-port port] [--rtp-ptime 10|20]\n"
+         "          [--bind-addr ip] [--mode v21|b103|b212|v23c|x2|x2-symm|k56|v22|v22-1200|v32|v32bis|v34|v90|v91|v92] [--verbose]\n"
+@@ -1941,6 +1942,8 @@ int main(int argc, char *argv[])
+     const char *control_link = NULL;
+     const char *data_link    = NULL;
+     bool        pty_link_given = false;
++    const char *serialsim   = NULL;
++    bool        serialsim_xonxoff = false;
+     const char *bind_addr   = NULL;
+     const char *modem_mode  = NULL;
+     int auto_answer = AUTO_ANSWER_RINGS;
+@@ -1999,6 +2002,10 @@ int main(int argc, char *argv[])
+         } else if (!strcmp(a, "--pty-link") && has_val) {
+             pty_link = argv[++i];
+             pty_link_given = true;
++        } else if (!strcmp(a, "--serialsim") && has_val) {
++            serialsim = argv[++i];
++        } else if (!strcmp(a, "--serialsim-xonxoff")) {
++            serialsim_xonxoff = true;
+         } else if (!strcmp(a, "--control-link") && has_val) {
+             control_link = argv[++i];
+         } else if (!strcmp(a, "--data-link") && has_val) {
+@@ -2041,7 +2048,7 @@ int main(int argc, char *argv[])
+         } else {
+             static const char *const takes_value[] = {
+                 "--sip-server", "--username", "--password", "--pty-link",
+-                "--control-link", "--data-link",
++                "--control-link", "--data-link", "--serialsim",
+                 "--local-port", "--rtp-port", "--rtp-ptime", "--bind-addr", "--mode",
+                 "--line-index", "--answer-stagger"
+             };
+@@ -2057,6 +2064,12 @@ int main(int argc, char *argv[])
+         }
+     }
+ 
++    if ((serialsim && (control_link || data_link || pty_link_given)) ||
++        (serialsim_xonxoff && !serialsim)) {
++        fprintf(stderr, "%s: select serialsim or a PTY console; "
++                        "--serialsim-xonxoff requires --serialsim\n", argv[0]);
++        return 2;
++    }
+     if ((control_link != NULL) != (data_link != NULL)) {
+         fprintf(stderr, "%s: --control-link and --data-link go together\n", argv[0]);
+         return 2;
+@@ -2260,9 +2273,11 @@ int main(int argc, char *argv[])
+ 
+     /* ── Initialise PTY/AT interface after PJSUA media init ─────── */
+     di_set_callbacks(on_dial, on_answer, on_hangup, NULL);
+-    if ((control_link ? di_open_split(control_link, data_link)
+-                      : di_open(pty_link)) < 0) {
+-        fprintf(stderr, "Failed to open PTY\n");
++    int console_result = serialsim ? di_open_serialsim(serialsim, serialsim_xonxoff)
++                         : control_link ? di_open_split(control_link, data_link)
++                         : di_open(pty_link);
++    if (console_result < 0) {
++        fprintf(stderr, "Failed to open modem console\n");
+         if (aud_subsys_inited)
+             pjmedia_aud_subsys_shutdown();
+         pjsua_destroy();
+@@ -2320,7 +2335,9 @@ int main(int argc, char *argv[])
+         pjsua_acc_add(&acc_cfg, PJ_TRUE, &g_acc_id);
+     }
+ 
+-    if (control_link)
++    if (serialsim)
++        PJ_LOG(3, ("sip_modem", "SIP V.90 modem ready. Serialsim: %s", serialsim));
++    else if (control_link)
+         PJ_LOG(3, ("sip_modem", "SIP V.90 modem ready. Control link: %s, data link: %s",
+                    control_link, data_link));
+     else

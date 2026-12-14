@@ -1,9 +1,16 @@
 # DECserver 90TL emulator investigation
 
 Investigation started 2026-10-31. Original MNENG3 reaches `Local>` in an
-experimental CPU32 simulator with 4 MiB RAM, using diagnostic FIFO input and
-provisional ROM/timing substitutions. External serial and network backends
-are not yet attached. Server-parameter defaults are reported during login.
+experimental CPU32 simulator with 4 MiB RAM and provisional ROM/timing
+substitutions. All eight serial ports have host backends. Optional TAP
+networking supports ARP, ICMP, Telnet management and serial listeners.
+Completed permanent settings checkpoint while running and restore on restart.
+
+Native and AArch64 startup/login checks passed. On pool, seven SIP modems
+answered AT over Telnet and LAT, and selected physical-modem calls reached
+`Local>`. The outgoing LAT startup fix was verified against `MODEM-205` and
+`NANOVAX`. The later boot-status byte initialization was verified offline.
+See [implementation status](implementation-status.md) for the recorded coverage.
 No firmware has been loaded onto physical hardware.
 
 ## Contents
@@ -23,6 +30,10 @@ No firmware has been loaded onto physical hardware.
 - [Nanovax startup, serialsim kernel driver and shutdown](NANOVAX-RUN.md).
 - [Debian packages and persistent systemd services](DEBIAN-PACKAGE.md).
 - [Implementation status](implementation-status.md).
+- [Ethernet setup and protocol verification](network.md).
+- [Modem lines and flow control](modem-lines.md).
+- [Serialsim backend and Courier transport](serialsim.md).
+- [Permanent settings and checkpoint policy](settings-storage.md).
 - [Performance investigation](performance.md).
 
 ## Build and run locally
@@ -76,7 +87,8 @@ See [modem-lines.md](modem-lines.md) for the host API and hardware evidence.
 Ethernet: `./run.sh --interactive --tap ds90tap` uses the existing LANCE
 model and a prepared, user-owned TAP on a bridge. See [network.md](network.md)
 for lab setup, guest IP commands, packet captures and verified ARP/ping/Telnet
-negotiation. Without `--tap`, networking stays offline.
+login and serial listeners. Without `--tap`, networking stays offline.
+Tracing and packet capture are off by default; add `--trace` to enable them.
 
 Configuration command semantics, NVRAM file paths, host save timing and the
 corrected startup handoff are documented in

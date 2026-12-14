@@ -47,9 +47,14 @@ legacy socket remains for inspection and other ports, but SET DSR is rejected
 on serialsim ports because the TTY owns that input. Invalid/non-serialsim devices
 are rejected using the driver's remote-control ioctl before data transfer.
 
-Nanovax's DKMS installation is documented in packaging/serialsim/README.md.
+Nanovax's DKMS installation is documented in
+[packaging/serialsim/README.md](packaging/serialsim/README.md).
 One real-driver check of Courier's backend passed all 256 byte values in both
 directions, remote DTR changes, and DSR assertion/deassertion on normal close.
-MAME rebuilt locally. A complete firmware-to-firmware session is pending native
-AArch64 deployment; emulator software was not built on nanovax. No broad modem
-or network sweep was repeated for this transport change.
+The later AArch64 deployment on nanovax returned `AT`/`OK` through Telnet
+listener 2002, DECserver port 2 and serialsim A0/B0 to Courier. See
+[the exchange and deployment record](analysis/courier-serialsim-first-at-2026-11-01.md)
+and [startup instructions](NANOVAX-RUN.md). On pool, all seven modem lines
+then answered AT over LAT and Telnet. Selected inbound physical calls
+verified carrier assertion, firmware login and logout. See the [pool
+configuration](packaging/v90modem/README.md) for mappings and test coverage.

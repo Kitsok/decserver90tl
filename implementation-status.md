@@ -1,12 +1,43 @@
-# Implementation status — first firmware execution
+# Implementation status
 
-2026-10-31. The executable builds and MNENG3 executes under MAME CPU32
-with 4 MiB RAM. With the opt-in ROM alignment assist, startup passes the
-previous 0x543 failure, initializes all four DUARTs and reaches the scheduler.
-With one extra RAM wait cycle, the 60-second bounded run also avoids the
-scheduler idle error. The diagnostic login sequence now reaches Local on
-port 1. External serial/network endpoints are still absent, and firmware
-reports server-parameter warnings with defaults in effect.
+Reviewed 2026-12-14 against local source and recorded verification.
+
+## Current recorded status
+
+- Original MNENG3 reaches `Local>` with 4 MiB RAM, ROM alignment assistance
+  and one extra RAM wait cycle. Hardware timing and boot-ROM fidelity remain
+  provisional.
+- Eight PTYs, DTR/DSR controls and firmware XON/XOFF are implemented. Optional
+  per-port serialsim TTY mappings connect external modem emulators.
+- TAP networking passed ARP/ICMP, Telnet management login/reconnect and
+  individual serial-listener coverage on ports 1–8. Eight simultaneous serial
+  sessions remain unverified. See [network.md](network.md).
+- Server-parameter restoration is fixed. Completed permanent writes checkpoint
+  atomically during execution; DEFINE/CHANGE survived forced termination in
+  recorded tests. See [settings-storage.md](settings-storage.md).
+- The standalone frontend, lazy DUART timing and benchmark throttle fix passed
+  native checks. The updated AArch64 bundle passed initialization and scripted
+  login on nanovax. Startup speed does not establish sustained modem capacity.
+  See [performance.md](performance.md).
+- On pool, modems 202–208 answered AT over Telnet 2002–2008 and LAT
+  `MODEM-202`–`MODEM-208`. The physical Courier at 100 reached `Local>`
+  through 202 over V.34. The second physical modem reached `Local>` through
+  202, 203, 204 and 208 at V.90 48000 bit/s. Inbound calls to 205–207 and
+  simultaneous calls across all seven modems lack end-to-end verification.
+  See [the pool configuration](packaging/v90modem/README.md).
+- On pool, clearing the inherited CONNECT inhibit bit restored outgoing LAT:
+  `MODEM-205` answered AT and `NANOVAX` reached its login prompt. Management
+  reached `Local>` via Telnet 23, LAT `DS90TL-CONSOLE` and the local
+  `/dev/decserver90tl-console` TTY. The later change to initialize the entire
+  [boot-status byte](firmware-organization.md) was verified offline.
+- Debian runtime and serialsim DKMS packaging is implemented; target package
+  installation is a separate operator action. See [DEBIAN-PACKAGE.md](DEBIAN-PACKAGE.md).
+
+## Bring-up history (2026-10-31 onward)
+
+The checkpoints below retain the observations and limitations at each stage.
+Later checkpoints supersede earlier statements about missing endpoints,
+parameter warnings, persistence and pending verification.
 
 ## Verified
 

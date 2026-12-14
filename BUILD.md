@@ -1,7 +1,7 @@
 # MNENG3 / 4 MiB bring-up build
 
-The machine is an experimental MAME driver, not yet a working terminal
-server. It uses MAME's CPU32, Am7990 and MC68681 models. Board clocks,
+The machine is an experimental MAME driver with verified serial and Telnet
+console paths. It uses MAME's CPU32, Am7990 and MC68681 models. Board clocks,
 boot handoff, some address decoding and TPU behavior remain provisional.
 
 ## Prerequisites
@@ -28,18 +28,18 @@ services; its SDL OSD and associated libraries also remain. This is not a
 complete reduction to CPU and device sources alone.
 
 Use `./build.sh --full-frontend` (or `tools/build_mame.py --full-frontend`)
-when running the Lua diagnostic scripts. Both modes produce
-`build/mame-ds90tl`; the last successful build selects the runtime. Standalone
-accepts the core/OSD runtime options used by the launcher and forces video and
-sound off. Lua, plugins, debug UI, HTTP serving and INI loading are rejected
-with an explanation. `-showconfig` prints the available core/OSD options.
+when running the Lua diagnostic scripts. Both modes produce `build/mame-
+ds90tl`; the last successful build selects the runtime. Standalone accepts the
+core/OSD runtime options used by the launcher and forces video and sound off.
+Lua, plugins, debug UI, HTTP serving and INI loading are rejected with an
+explanation. `-showconfig` prints the available core/OSD options.
 
-The standalone integration has been checked against the pinned source APIs,
-but has not yet been compiled or exercised with firmware. The previously
-validated runtime used the full frontend. Confirm startup on the build
-machine before relying on the standalone binary.
+The standalone frontend has passed native firmware timing/state checks and
+initialization/login on AArch64. Its benchmark throttle fix was also verified
+without a debugger. See [performance.md](performance.md) for measurements and
+workload limits.
 
-From any working directory, run:
+From the repository root, run (or use the absolute path to build.sh elsewhere):
 
 ```sh
 ./build.sh
@@ -112,10 +112,11 @@ and requested captures. Check available RAM first; do not build MAME there.
 
 Programming-delay acceleration is enabled by default. It batches only taken
 iterations of MNENG3's identified DBRA loop, retaining guest-cycle costs and
-scheduler boundaries. Use `--no-delay-acceleration` with either launcher for
-an interpreter comparison, or set `DS90_DELAY_ACCEL=0` for direct binary runs.
-This path and the streamlined CPU memory callbacks still need compilation
-and firmware A/B validation; the offline arithmetic model is not a runtime test.
+scheduler boundaries. Use `--no-delay-acceleration` with either launcher for an
+interpreter comparison, or set `DS90_DELAY_ACCEL=0` for direct binary runs.
+Native comparisons passed sampled timing/state and saved-store checks; the
+updated AArch64 bundle also completed initialization and login. These tests do
+not prove complete architectural equivalence or sustained modem capacity.
 
 Lazy DUART counter timing is also enabled by default. Masked internal timer
 transitions with no serial-clock or output consumer are evaluated on register
@@ -123,10 +124,11 @@ access instead of scheduling each edge. Active consumers restore precise
 callbacks. Use `--precise-duart-timers` for an A/B comparison; direct binary
 launches can set `DS90_DUART_LAZY=0`. The new patch requires a rebuild and has
 passed native compilation and short firmware timing/state comparisons, plus
-initialization and scripted-login checks. The standalone benchmark throttle
-fix also passed a direct native comparison without GDB. AArch64 speed and
-serial/network behavior with lazy timing still require target validation. See
-[patch notes](patches/README.md) and [performance findings](performance.md).
+initialization and scripted-login checks. The standalone benchmark throttle fix
+also passed a direct native comparison without GDB. AArch64 startup/login and a
+later Courier AT exchange passed; broad serial/network load with lazy timing
+remains unverified. See [patch notes](patches/README.md) and [performance
+findings](performance.md).
 
 ```sh
 python3 tools/run_mneng3.py --seconds 1
@@ -140,13 +142,13 @@ log is `run/bringup.log`. A fatal unsupported-access report is currently useful
 evidence, rather than proof of a working boot. The wrapper preserves MAME's
 exit status and reports whether the firmware file changed.
 
-The assisted command above completed a 60-second run with the current
+The assisted command above completed a recorded 60-second run with the
 provisional board model. One extra RAM wait cycle per 16-bit transfer avoids
 the observed scheduler idle timeout; this setting is experimental, not a
 measured hardware value. Default wait cycles remain zero. For an independent
-persistent-store experiment, add `--nvram-directory run/nvram-new` using a
-new directory. The no-input run alone does not establish a Local prompt;
-use the login recipe below to exercise that milestone.
+persistent-store experiment, add `--nvram-directory run/nvram-new` using a new
+directory. The no-input run alone does not establish a Local prompt; use the
+login recipe below to exercise that milestone.
 
 ## Explicit experimental choices
 
@@ -183,12 +185,12 @@ use the login recipe below to exercise that milestone.
   unconfirmed. Remove or move that file while the simulator is stopped to
   repeat an erased-store boot.
 - Unknown external accesses stop the experiment with a PC/address report.
-- UART writes are observed at the transmit holding registers; this does not
-  yet establish completed transmission or an interactive serial endpoint.
+- Serial host transport operates at the UART byte/FIFO boundary; interactive
+  PTYs and optional serialsim TTYs do not reproduce serial-wire timing.
 
-The original firmware now reaches `Local>` through a diagnostic FIFO input
-sequence, with the explicit substitutions above. It is not yet connected to
-a host serial endpoint, and hardware/ROM fidelity remains incomplete.
+The original firmware reaches `Local>` through diagnostic FIFO input or
+interactive host serial transport, with the explicit substitutions above.
+Hardware/ROM fidelity remains incomplete.
 
 ## Diagnostic receive probe
 
@@ -218,11 +220,12 @@ The executable shell wrapper runs both stages and preserves their logs:
 ./run.sh run/another-decserver
 ```
 
-It works from any working directory. It reuses the selected store without
-erasing it, always runs both bounded stages, and writes complete live traces directly to `run/initialization.log`
-and `run/login.log`, including when a stage fails. These logs are replaced
-on subsequent runs. Use
-`./run.sh --help` for usage. Build the executable first if it is absent.
+The wrapper resolves paths relative to the repository, regardless of the
+calling directory. It reuses the selected store without erasing it and runs
+both bounded stages unless the first fails. Output goes directly to
+`run/initialization.log` and `run/login.log`; use `--trace` for full
+diagnostics. These logs are replaced on subsequent runs. Use `./run.sh --help`
+for usage. Build the executable first if it is absent.
 
 Use an initially absent NVRAM directory for a fresh-store reproduction.
 The first run allows firmware to initialize persistent records; the second
@@ -233,11 +236,12 @@ python3 tools/run_mneng3.py --seconds 60 --rom-alignment-assist --ram-wait-cycle
 python3 tools/run_mneng3.py --seconds 50 --rom-alignment-assist --ram-wait-cycles 1 --nvram-directory run/nvram-local-repro-20261031 --uart-probe-port 1 --uart-probe-at 30 --uart-probe-hex 0d0d0d53494d554c41544f520d
 ```
 
-Both verified runs exit 0. Port-1 TX-register output includes
-`Enter username> SIMULATOR` and `Local>`. The firmware also reports error
-messages 602/603 for server parameters and defaults in effect. Their cause
-is unresolved. Logs, a printable transcript and source hashes are preserved
-in `analysis/local-prompt-verification.json` and the referenced files.
+The original recorded runs exit 0. Port-1 TX-register output includes `Enter
+username> SIMULATOR` and `Local>`. Those early runs also reported server-
+parameter warnings 602/603. The boot handoff responsible was subsequently
+corrected; see [settings-storage.md](settings-storage.md). Logs, a printable
+transcript and source hashes are preserved in `analysis/local-prompt-
+verification.json` and the referenced files.
 
 `--uart-probe-hex` accepts 1..128 bytes. The injector waits for an empty FIFO
 before the next byte, and the run remains bounded even if input is not
@@ -246,37 +250,38 @@ and modem pins. It is not an interactive external serial interface.
 
 ## Live console and full trace files
 
-Both console output and logfile output are enabled. The logfile always
-receives the complete combined MAME stdout/stderr trace and flushes each
-line as it arrives. The normal console shows stage limits, elapsed host
-time, progress about every five simulated seconds, readable UART text,
-diagnostic input and errors. Common terminal-control/flow-control bytes are
-filtered from the console only. Firmware warnings remain visible.
+Console and logfile output are enabled. The logfile receives combined MAME
+stdout/stderr and flushes each line as it arrives. By default only errors and
+startup notices are emitted. With `--trace`, the console also shows progress,
+readable UART text and diagnostic input, and the logfile receives full
+diagnostics. Common terminal-control/flow-control bytes are filtered from the
+console only. With tracing off, attach to a serial PTY to read firmware output.
 
 ```sh
-./run.sh                         # concise console, complete stage logfiles
+./run.sh --trace                 # concise console, complete stage logfiles
 ./run.sh --verbose               # full live console trace as well
 ./run.sh --verbose run/another-decserver
 ```
 
-Direct Python runs support the same `--verbose` flag and an optional
-`--log-file PATH`; their default logfile remains `run/bringup.log`. The
-launcher uses separate stage files directly, so failed runs also retain
-their trace. Console heartbeat messages appear if no visible update has
-arrived for five host seconds. Timeout/interruption stops the child process.
-The launcher explicitly reports normal timed completion versus nonzero exit.
+Direct Python runs support the same `--verbose` flag and an optional `--log-
+file PATH`; their default logfile remains `run/bringup.log`. The launcher uses
+separate stage files directly, so failed runs also retain their trace. Console
+heartbeat messages appear if no visible update has arrived for five host
+seconds. Timeout/interruption stops the child process. The launcher explicitly
+reports normal timed completion versus nonzero exit.
 
 The default recipe remains a bounded diagnostic run. For attachable PTYs, use
-`--interactive` as described below. There is no TCP
-serial socket yet; visible UART text is reconstructed from register traces.
+`--interactive` as described below. Firmware TCP serial listeners require TAP
+networking and guest configuration; see [network.md](network.md). Diagnostic
+UART text shown with tracing is reconstructed from register traces.
 
 ### Interactive serial ports
 
 Run `./run.sh --interactive` after the initialization recipe above. This uses
-`run/my-decserver` by default and keeps the simulator running until Ctrl-C.
-All eight ports are exposed on local Unix PTYs; startup prints a separate line
-such as `SERIAL port=1 path=/dev/pts/7` for each port. Paths change between runs.
-The full trace is written to `run/interactive.log`.
+`run/my-decserver` by default and keeps the simulator running until Ctrl-C. All
+eight ports are exposed on local Unix PTYs; startup prints a separate line such
+as `SERIAL port=1 path=/dev/pts/7` for each port. Paths change between runs.
+Notices/errors go to `run/interactive.log`; add `--trace` for full diagnostics.
 
 In another terminal, connect to the printed path, for example:
 
@@ -287,21 +292,23 @@ picocom --baud 9600 --flow n /dev/pts/7
 ```
 
 Wait for firmware startup, then press Enter several times for the username
-prompt. Enter `SIMULATOR` to reach `Local>`. Existing firmware warnings about
-server parameters still apply. For screen, Ctrl-A then D detaches; for picocom,
-Ctrl-A then Ctrl-X exits. Reattach to the same PTY while the simulator is running.
-Use one terminal client per port. Stop the simulator with Ctrl-C in its launcher.
+prompt. Enter `SIMULATOR` to reach `Local>`. If server-parameter warnings
+appear, consult [settings-storage.md](settings-storage.md) and verify the
+current build/store. For screen, Ctrl-A then D detaches; for picocom, Ctrl-A
+then Ctrl-X exits. Reattach to the same PTY while the simulator is running. Use
+one terminal client per port. Stop the simulator with Ctrl-C in its launcher.
 
 This is an assisted byte transport at the DUART register/FIFO boundary. Input
 bypasses receive enable and baud/framing; the terminal's baud setting does not
 control transfer speed. Output is captured at the start of an actual UART
 transmission, after DSR gating, rather than decoded from a serial waveform.
 Input waits for a free receive FIFO slot. DTR/DSR and XON/XOFF flow control are
-supported; see [modem-lines.md](modem-lines.md) for the control socket and tests.
-The emulation is paced to real time where host performance permits. A disconnected
-terminal retains queued output within finite PTY/host buffers; an unread output
-queue exceeding 64 KiB stops with an explicit error. This is a Linux/POSIX host
-implementation, not yet a Courier/analog modem backend.
+supported; see [modem-lines.md](modem-lines.md) for the control socket and
+tests. The emulation is paced to real time where host performance permits. A
+disconnected terminal retains queued output within finite PTY/host buffers; an
+unread output queue exceeding 64 KiB stops with an explicit error. This is a
+Linux/POSIX byte transport. For Courier connections through kernel TTYs, use
+the optional [serialsim backend](serialsim.md).
 
 For a bounded interactive experiment, use the Python runner directly:
 
@@ -328,17 +335,18 @@ The 90TL has no RTS/CTS, DCD or RI connector signals.
 
 ### Ethernet over a bridge
 
-Use `./run.sh --interactive --tap ds90tap` after preparing the TAP/bridge.
-The new `network.sh` helper prepares an isolated lab with sudo; the simulator
-runs as your normal user. See [network.md](network.md) for setup, guest IP
+Use `./run.sh --interactive --tap ds90tap` after preparing the TAP/bridge. The
+new `network.sh` helper prepares an isolated lab with sudo; the simulator runs
+as your normal user. See [network.md](network.md) for setup, guest IP
 configuration and capture inspection. Networking is opt-in. Packet capture
-defaults to `run/interactive.pcap`, alongside the full text log.
+requires `--trace` or `--verbose` and defaults to `run/interactive.pcap`,
+alongside the text log.
 
 ### Configuration checkpoints
 
 Permanent-setting writes now reach `ds90tl/configram` while the simulator runs.
-Wait for `STORAGE checkpoint saved` after firmware finishes a change; this means
-the complete image and its directory have been synced. Files are replaced
+Wait for `STORAGE checkpoint saved` after firmware finishes a change; this
+means the complete image and its directory have been synced. Files are replaced
 atomically, and the store is locked against a second writer. Pending firmware
-writes on exit retain the previous completed checkpoint. See
-[settings-storage.md](settings-storage.md) for the exact policy and crash tests.
+writes on exit retain the previous completed checkpoint. See [settings-
+storage.md](settings-storage.md) for the exact policy and crash tests.
