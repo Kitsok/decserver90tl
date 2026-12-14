@@ -748,6 +748,9 @@ void ds90tl_state::machine_reset()
 	const auto *image = memregion("firmware")->base();
 	for (unsigned i = 0; i < memregion("firmware")->bytes(); ++i)
 		space.write_byte(0x805000 + i, image[i]);
+	// MNENG3 consumes handoff byte 13 bit 1 as the INITIALIZE DISABLE option.
+	// Supply a normal boot: the downloaded image leaves this byte erased.
+	space.write_byte(0x80500d, space.read_byte(0x80500d) & ~0x02);
 	// Handoff memory-size field consumed by 0x07940578.
 	space.write_dword(0x8051b6, 0x400000);
 	// ROM port-diagnostic state, not a presence mask: startup ORs the

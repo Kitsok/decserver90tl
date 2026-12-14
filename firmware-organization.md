@@ -74,6 +74,7 @@ Observed startup sequence:
 
 | Linked handoff field | Consumer/meaning | Current supplied value |
 |---|---|---|
+| 0x0780500d, byte, bit 1 | Consumed at 0x07871830. Sets bit 2 of the CONNECT inhibit flags at 0x0798faa8 | Clear for normal boot. The downloaded image leaves the handoff byte at 0xff |
 | 0x07805016, long | Low 16 bits: port-record failures; bit 18: server parameters; bits 19..21: factory metadata defaults | Clear inherited low 16 bits before checksum validation; preserve upper bits; provision only erased factory fields |
 | 0x0780500e, long | Accumulated port diagnostic/inhibit status, copied to 0x0798faaa | 0: healthy synthetic ports |
 | 0x0780501e, word | Transient diagnostic/recovery port mask, consumed at 0x078714d6 and 0x07871520 | 0; disk 0x1c00 selects invalid indices; earlier 0x00ff setting inhibited all ports |
