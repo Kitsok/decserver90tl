@@ -472,12 +472,15 @@ TIMER_CALLBACK_MEMBER(ds90tl_state::serial_poll)
 			pending.pop_front();
 		}
 		duart_channel &channel = port & 1 ? *m_uart[port / 2]->m_chanB : *m_uart[port / 2]->m_chanA;
-		if (!channel.rx_fifo_full())
+		// A disabled DUART receiver discards arriving characters.  Drain the
+		// host TTY even when disabled so old input cannot reappear on enable.
+		if (!channel.receiver_enabled() || !channel.rx_fifo_full())
 		{
 			u8 byte;
 			if (::read(m_pty[port], &byte, 1) == 1)
 			{
-				channel.rx_fifo_push(byte, 0);
+				if (channel.receiver_enabled())
+					channel.rx_fifo_push(byte, 0);
 				DS90_TRACE("DS90 PTY-RX port=%u byte=%02x\n", port + 1, byte);
 			}
 		}

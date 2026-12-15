@@ -5,13 +5,13 @@ Build `sip_v90_modem` from v90modem revision `195fb61`. Apply the
 from the v90modem checkout. It adds a combined AT/data console over a Linux
 serialsim pipe endpoint. Build with `make sip_v90_modem`.
 
-The [inbound DSR patch](inbound-dsr.patch) can be applied on top of the
-serialsim patch before building. It suppresses unsolicited incoming data-call
-messages while retaining AT replies and outgoing call results. With the
-current port settings on pool and the base serialsim build, 203→202 and
-physical Courier 100→202 reached `Local>` and logged out. The Courier
-connected at 21600 bit/s over V.34 after V.90 training failed. The follow-up
-patch passed local tests. Pool uses the base serialsim build.
+Apply the [inbound DSR patch](inbound-dsr.patch) on top of the serialsim
+patch. It suppresses unsolicited incoming data-call messages while retaining
+AT replies and outgoing call results. Pool runs this patched build. An
+isolated V.32bis call confirmed incoming messages are suppressed and the
+outgoing side receives CONNECT. A separate software modem called 202 through
+the pool and logged in as TEST138; SHOW PORT STATUS confirmed that exact
+username, and LOGOUT released the connection.
 
 Install the serialsim DKMS driver and udev rules from [the serialsim
 packaging directory](../serialsim). The driver creates seven null-modem
